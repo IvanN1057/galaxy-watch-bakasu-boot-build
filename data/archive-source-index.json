@@ -1,8 +1,54 @@
 {
   "schema_version": 2,
-  "generated_at": "2026-12-12T17:03:33+00:00",
-  "item_count": 5116,
+  "generated_at": "2026-12-13T16:15:57+00:00",
+  "item_count": 5117,
   "items": [
+    {
+      "archive_item": "samsung-opensource-14407",
+      "models": [
+        "SM-X710",
+        "SM-X716B",
+        "SM-X716N"
+      ],
+      "firmware_versions": [
+        "X710XXS6FZL2",
+        "X716NKOS6FZL2"
+      ],
+      "files": [
+        {
+          "name": "SM-X710_17_Opensource.zip",
+          "size": 616134429,
+          "sha256": null,
+          "sha1": "0579079ba8ba4b5ad2b95ab6652fd9580fb20a5f",
+          "md5": "c3b20e568bc923f806af2458bacc36a1",
+          "source": "original"
+        },
+        {
+          "name": "SM-X710_17_Opensource_X710XXS6FZL2_X716NKOS6FZL2.zip",
+          "size": 237377,
+          "sha256": null,
+          "sha1": "70651ae713a8985e3dcc913f28b558b974a8f240",
+          "md5": "6028122b4d7bf70b29e0ca942ec054d2",
+          "source": "original"
+        },
+        {
+          "name": "SM-X716B_17_Opensource_dts.zip",
+          "size": 7946060,
+          "sha256": null,
+          "sha1": "eada4478e4cb4629f4342477f4a3e067369cdca6",
+          "md5": "df62084a3d24106603c3ca3f4b3896fc",
+          "source": "original"
+        },
+        {
+          "name": "SM-X716N_KOR_17_Opensource_dts.zip",
+          "size": 9007884,
+          "sha256": null,
+          "sha1": "6a1dc7f21922ab068cae7cac4f021d51e66f086e",
+          "md5": "7f8729d0effa02f9e3af862d07205273",
+          "source": "original"
+        }
+      ]
+    },
     {
       "archive_item": "samsung-opensource-14406",
       "models": [
@@ -81805,16 +81851,62 @@
     {
       "archive_item": "samsung-opensource-12229",
       "models": [
-        "SM-P613"
+        "SM-P613",
+        "SM-P619",
+        "SM-P619N"
       ],
-      "firmware_versions": [],
+      "firmware_versions": [
+        "P613XXS5CXC8",
+        "P619XXS5CXC8",
+        "P619XXU6CXE2"
+      ],
       "files": [
         {
-          "name": "SM-P613_EUR_14_Opensource.zip",
+          "name": "SM-P613_14_Opensource.zip",
           "size": 233492856,
           "sha256": null,
           "sha1": "4a1077138995f310a64adc8335faefa0e94e9249",
           "md5": "9f635a394b8d7ae4b5823e894123ca1c",
+          "source": "original"
+        },
+        {
+          "name": "SM-P613_14_Opensource_P613XXS5CXC8_P619XXS5CXC8.zip",
+          "size": 6633,
+          "sha256": null,
+          "sha1": "a3ff622bf9bd800ee363be7b280eae15cd048720",
+          "md5": "db06170a126b1fceb47ac23fa567539d",
+          "source": "original"
+        },
+        {
+          "name": "SM-P613_KOR_14_Opensource_dts.zip",
+          "size": 43072,
+          "sha256": null,
+          "sha1": "914ae90ba16f3a58f0195080651b8f56d8f1f95a",
+          "md5": "95d550386d0dfda960a2aa889472a690",
+          "source": "original"
+        },
+        {
+          "name": "SM-P619N_KOR_14_Opensource_dts.zip",
+          "size": 43076,
+          "sha256": null,
+          "sha1": "8d1c325eccc3a95710a7d8443ece3c0641981b43",
+          "md5": "ff238e0151794030096e2febefd0438c",
+          "source": "original"
+        },
+        {
+          "name": "SM-P619_14_Opensource_P619XXU6CXE2.zip",
+          "size": 98773,
+          "sha256": null,
+          "sha1": "692f9edad98257bcc27eeb944e1b4c529a2d61aa",
+          "md5": "5b4356adf3311166cebf197e48a8717a",
+          "source": "original"
+        },
+        {
+          "name": "SM-P619_14_Opensource_dts.zip",
+          "size": 43075,
+          "sha256": null,
+          "sha1": "acc485488a302e4dd473c5e00b8c2ca5b312dfc2",
+          "md5": "9ebe23d9ddb15295ca01bb3817ea1a1d",
           "source": "original"
         }
       ]
