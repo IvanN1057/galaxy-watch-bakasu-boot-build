@@ -31,7 +31,31 @@ def safe_extract(path: Path, destination: Path) -> list[Path]:
     if kind == 'tar':
         with tarfile.open(path, 'r:*') as archive:
             members = archive.getmembers()
-            archive.extractall(destination, members=members, filter='data')
+            if hasattr(tarfile, 'data_filter'):
+                archive.extractall(destination, members=members, filter='data')
+            else:
+                # Python < 3.12 has no extraction filter. Apply the same path and
+                # link boundary checks before extraction in this local analysis copy.
+                for member in members:
+                    name = PurePosixPath(member.name)
+                    if name.is_absolute() or '..' in name.parts or '\\' in member.name:
+                        raise ValueError(f'Unsafe TAR member: {member.name}')
+                    target = destination.joinpath(*name.parts)
+                    if not inside(destination, target):
+                        raise ValueError(f'TAR member escapes extraction directory: {member.name}')
+                    if member.issym():
+                        link = Path(member.linkname)
+                        if link.is_absolute() or not inside(destination, target.parent / link):
+                            raise ValueError(f'TAR symlink escapes extraction directory: {member.name}')
+                    elif member.islnk() or not (member.isfile() or member.isdir()):
+                        raise ValueError(f'Unsupported TAR member type: {member.name}')
+                    # Source archives carry read-only directory modes. Keep
+                    # extraction writable so later members can be created.
+                    if member.isdir():
+                        member.mode = member.mode | 0o700
+                    elif member.isfile():
+                        member.mode = member.mode | 0o600
+                archive.extractall(destination, members=members)
             files = [destination / m.name for m in members if m.isfile()]
     elif kind == 'zip':
         with zipfile.ZipFile(path) as archive:

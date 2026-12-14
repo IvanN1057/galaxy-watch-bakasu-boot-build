@@ -6,7 +6,7 @@ This project uses GitHub Actions to build a BakaSU-enabled boot image for Galaxy
 
 The project builds the boot partition only. It does not package a complete firmware set, unlock a watch, or flash a device automatically. Use a stock boot image and source archives for the same model, region, storage size, Bluetooth/LTE variant, and firmware.
 
-Detailed notes are available for [source lookup](docs/SOURCE-LOOKUP.md), [build details](docs/BUILD.md), [Galaxy Watch 6](docs/GW6.md), and [Galaxy Watch 8](docs/GW8.md). The Galaxy Watch 7 workflow uses the same general process.
+Detailed notes are available for [source lookup](docs/SOURCE-LOOKUP.md), [build details](docs/BUILD.md), [Galaxy Watch 5 / Watch 5 Pro (experimental)](docs/GW5.md), [Galaxy Watch 6](docs/GW6.md), and [Galaxy Watch 8](docs/GW8.md). The Galaxy Watch 7 workflow uses the same general process.
 
 ## How to use
 
@@ -57,7 +57,7 @@ Open the workflow matching your watch:
 - **Build Galaxy Watch 6 BakaSU boot**
 - **Build Galaxy Watch 7 BakaSU boot**
 - **Build Galaxy Watch 8 BakaSU boot**
-- More devices will be supported in the future.
+- **Build Galaxy Watch 5 / Watch 5 Pro BakaSU boot (experimental)**
 
 Select **Run workflow** and provide:
 
@@ -65,6 +65,7 @@ Select **Run workflow** and provide:
 | --- | --- |
 | `boot_url` | A direct URL to the matching stock boot image (`.img`, `.img.lz4`, or `.img.gz`) |
 | `source_urls` | The semicolon-separated URLs copied in step 3 |
+| `kernel_release` | For the experimental R920 workflow, the exact value from `uname -r` on the target watch |
 | `bakasu_repository` | Optional; leave blank to use the official BakaSU repository |
 | `bakasu_ref` | Optional; use a commit, branch, or tag. Leave blank for the selected repository's default branch |
 | `unsigned` | Leave unchecked for the normal signed build. Selecting it is **Unsigned (not recommended; may fail; output may be incomplete): output only `boot-unsign.img`; `AVB_PRIVATE_KEY_B64` is required when unchecked (see README)** |
