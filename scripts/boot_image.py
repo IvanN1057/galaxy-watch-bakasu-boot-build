@@ -37,16 +37,41 @@ def layout(data: bytes) -> dict:
     if len(data) < 4096 or data[:8] != b'ANDROID!':
         raise ValueError('Missing Android boot image header')
     version = struct.unpack_from('<I', data, 40)[0]
-    # Parse the template's actual format; there is no model/region allowlist.
-    if version not in (3, 4):
+    if version == 2:
+        page_size = struct.unpack_from('<I', data, 36)[0]
+        header_size = struct.unpack_from('<I', data, 1644)[0]
+        if page_size < 2048 or page_size & (page_size - 1) or header_size < 1660:
+            raise ValueError('Invalid Android boot header v2 page or header size')
+        kernel_size, ramdisk_size, second_size = struct.unpack_from('<III', data, 8)[0], struct.unpack_from('<I', data, 16)[0], struct.unpack_from('<I', data, 24)[0]
+        kernel_offset = page_size
+        ramdisk_offset = kernel_offset + ((kernel_size + page_size - 1) // page_size) * page_size
+        second_offset = ramdisk_offset + ((ramdisk_size + page_size - 1) // page_size) * page_size
+        recovery_dtbo_size = struct.unpack_from('<I', data, 1632)[0]
+        recovery_dtbo_offset = struct.unpack_from('<Q', data, 1636)[0]
+        dtb_size = struct.unpack_from('<I', data, 1648)[0]
+        dtbo_end = (recovery_dtbo_offset + recovery_dtbo_size) if recovery_dtbo_size else second_offset
+        dtb_offset = ((dtbo_end + page_size - 1) // page_size) * page_size
+        result = {'header_version': version, 'header_size': header_size, 'page_size': page_size,
+                  'kernel_size': kernel_size, 'ramdisk_size': ramdisk_size, 'second_size': second_size,
+                  'kernel_offset': kernel_offset, 'kernel_end': kernel_offset + kernel_size,
+                  'kernel_padded_end': ramdisk_offset, 'ramdisk_offset': ramdisk_offset,
+                  'second_offset': second_offset, 'recovery_dtbo_size': recovery_dtbo_size,
+                  'recovery_dtbo_offset': recovery_dtbo_offset, 'dtb_size': dtb_size,
+                  'dtb_offset': dtb_offset,
+                  'file_size_4k_aligned': len(data) % 4096 == 0,
+                  'gki_signature_size': 0, 'partition_size': len(data),
+                  'original_image_size': len(data), 'has_avb_footer': False}
+    elif version in (3, 4):
+        kernel_size, ramdisk_size, _, header_size = struct.unpack_from('<4I', data, 8)
+        result = {'header_version': version, 'header_size': header_size, 'page_size': 4096,
+                  'kernel_size': kernel_size, 'ramdisk_size': ramdisk_size,
+                  'kernel_offset': 4096, 'kernel_end': 4096 + kernel_size,
+                  'kernel_padded_end': 4096 + ((kernel_size + 4095) // 4096) * 4096,
+                  'file_size_4k_aligned': len(data) % 4096 == 0,
+                  'gki_signature_size': struct.unpack_from('<I', data, 1580)[0] if version == 4 else 0,
+                  'partition_size': len(data), 'original_image_size': len(data), 'has_avb_footer': False}
+    else:
         raise ValueError(f'Cannot parse boot header v{version} using the supported Android boot image layout')
-    kernel_size, ramdisk_size, _, header_size = struct.unpack_from('<4I', data, 8)
-    result = {'header_version': version, 'header_size': header_size, 'page_size': 4096,
-              'kernel_size': kernel_size, 'ramdisk_size': ramdisk_size,
-              'kernel_offset': 4096, 'kernel_end': 4096 + kernel_size,
-              'file_size_4k_aligned': len(data) % 4096 == 0,
-              'gki_signature_size': struct.unpack_from('<I', data, 1580)[0] if version == 4 else 0,
-              'partition_size': len(data), 'original_image_size': len(data), 'has_avb_footer': False}
     if data[-64:-60] == b'AVBf':
         footer = struct.unpack_from('>4s2I3Q28s', data, len(data) - 64)
         result.update(original_image_size=footer[3], vbmeta_offset=footer[4],
@@ -55,11 +80,31 @@ def layout(data: bytes) -> dict:
             raise ValueError('Invalid original boot AVB footer bounds')
         if footer[4] % 4096:
             raise ValueError('Original boot AVB metadata offset is not 4 KiB aligned')
-    if not (0 < kernel_size <= result['original_image_size'] - 4096):
+    kernel_size = result['kernel_size']
+    if not (0 < kernel_size <= result['original_image_size'] - result['kernel_offset']):
         raise ValueError('Kernel payload extends beyond the original boot image')
-    if not (1580 <= header_size <= 4096):
+    if version == 2:
+        if result['kernel_padded_end'] > result['original_image_size']:
+            raise ValueError('Kernel padding extends beyond the original boot image')
+        if result['recovery_dtbo_size'] and not (result['kernel_padded_end'] <= result['recovery_dtbo_offset'] < result['original_image_size']):
+            raise ValueError('Recovery DTBO offset is outside the original boot image')
+        if result['dtb_size'] and result['dtb_offset'] + result['dtb_size'] > result['original_image_size']:
+            raise ValueError('DTB extends beyond the original boot image')
+    elif not (1580 <= header_size <= 4096):
         raise ValueError('Invalid Android boot header size')
     return result
+
+
+def decode_kernel_payload(kernel: bytes) -> tuple[bytes, str]:
+    if kernel.startswith(b'\x1f\x8b'):
+        return gzip.decompress(kernel), 'gzip'
+    if kernel.startswith(b'ANDROID!') or kernel[56:60] == b'ARMd':
+        return kernel, 'none'
+    raise ValueError('Unsupported compressed kernel payload; expected gzip or an uncompressed ARM64 Image')
+
+
+def encode_kernel_payload(kernel: bytes, compression: str) -> bytes:
+    return gzip.compress(kernel, compresslevel=9, mtime=0) if compression == 'gzip' else kernel
 
 
 def extract_config(kernel: bytes) -> bytes:
@@ -75,9 +120,12 @@ def extract_config(kernel: bytes) -> bytes:
 
 def kernel_release(kernel: bytes) -> str:
     match = re.search(rb'Linux version ([A-Za-z0-9_.+\-]+)', kernel)
-    if not match:
-        raise ValueError('Cannot find the Linux version string in the original kernel')
-    return match.group(1).decode('ascii')
+    if match and match.group(1) != b'%s':
+        return match.group(1).decode('ascii')
+    supplied = os.environ.get('KERNEL_RELEASE', '').strip()
+    if re.fullmatch(r'[A-Za-z0-9_.+\-]+', supplied):
+        return supplied
+    raise ValueError('Original kernel uses a runtime release placeholder; provide KERNEL_RELEASE from the watch uname -r')
 
 
 def is_self_signed(certificate) -> bool:
@@ -129,7 +177,9 @@ def inspect_boot(boot: Path, work: Path, *, url: str | None = None) -> dict:
     raw = (work / 'boot-download.bin').read_bytes() if url else boot.read_bytes()
     data = normalize_boot(raw)
     info = layout(data)
-    kernel = data[4096:4096 + info['kernel_size']]
+    kernel_payload = data[info['kernel_offset']:info['kernel_end']]
+    kernel, compression = decode_kernel_payload(kernel_payload)
+    info['kernel_compression'] = compression
     if kernel[56:60] != b'ARMd':
         raise ValueError('Cannot read an uncompressed ARM64 Image from the original boot')
     config = extract_config(kernel)
@@ -152,6 +202,60 @@ def inspect_boot(boot: Path, work: Path, *, url: str | None = None) -> dict:
 
 def replace_kernel(template: bytes, kernel: bytes) -> tuple[bytes, dict]:
     info = layout(template)
+    if info['header_version'] == 2:
+        if not info['file_size_4k_aligned']:
+            raise ValueError('Original boot file length is not 4 KiB aligned; supply the complete original boot image')
+        if kernel[56:60] != b'ARMd':
+            raise ValueError('Compiled payload is not an ARM64 Image')
+        old_payload = template[info['kernel_offset']:info['kernel_end']]
+        _, compression = decode_kernel_payload(old_payload)
+        replacement = encode_kernel_payload(kernel, compression)
+        page = info['page_size']
+        old_padded_size = ((info['kernel_size'] + page - 1) // page) * page
+        new_padded_size = ((len(replacement) + page - 1) // page) * page
+        old_end = info['kernel_offset'] + old_padded_size
+        tail = template[old_end:info['original_image_size']]
+        marker = template.find(b'SEANDROIDENFORCE', old_end, info['original_image_size'])
+        marker_pad = 0
+        if marker >= 0 and (marker + new_padded_size - old_padded_size) % 4096 != marker % 4096:
+            marker_pad = page
+            marker_index = marker - old_end
+            tail = tail[:marker_index] + bytes(marker_pad) + tail[marker_index:]
+        padding = bytes(new_padded_size - len(replacement))
+        output = bytearray(template[:info['kernel_offset']] + replacement + padding + tail)
+        if len(output) > info['partition_size'] - 68 * 1024:
+            raise ValueError('Rebuilt v2 boot payload leaves too little room for AVB metadata in the original partition')
+        struct.pack_into('<I', output, 8, len(replacement))
+        delta = new_padded_size - old_padded_size
+        if info['recovery_dtbo_size']:
+            struct.pack_into('<Q', output, 1636, info['recovery_dtbo_offset'] + delta)
+        new_info = layout(bytes(output))
+        if new_info['header_version'] == 2:
+            digest = hashlib.sha1()
+            sections = [output[new_info['kernel_offset']:new_info['kernel_end']],
+                        output[new_info['ramdisk_offset']:new_info['ramdisk_offset'] + new_info['ramdisk_size']],
+                        output[new_info['second_offset']:new_info['second_offset'] + new_info['second_size']],
+                        output[new_info['recovery_dtbo_offset']:new_info['recovery_dtbo_offset'] + new_info['recovery_dtbo_size']]
+                        if new_info['recovery_dtbo_size'] else b'',
+                        output[new_info['dtb_offset']:new_info['dtb_offset'] + new_info['dtb_size']]
+                        if new_info['dtb_size'] else b'']
+            for section in sections:
+                digest.update(section)
+                digest.update(struct.pack('<I', len(section)))
+            output[576:608] = digest.digest() + bytes(12)
+        info.update({'kernel_compression': compression, 'new_kernel_size': len(replacement),
+                     'new_kernel_uncompressed_size': len(kernel),
+                     'new_kernel_offset': info['kernel_offset'],
+                     'new_kernel_end': info['kernel_offset'] + len(replacement),
+                     'unsigned_image_size': len(output), 'tail_size': len(tail),
+                     'tail_sha256': hashlib.sha256(tail).hexdigest(),
+                     'kernel_page_delta': delta,
+                     'seandroid_marker_original_offset': marker,
+                     'seandroid_marker_alignment_padding': marker_pad,
+                     'seandroid_marker_new_offset': marker + delta + marker_pad if marker >= 0 else -1,
+                     'recovery_dtbo_offset_after': info['recovery_dtbo_offset'] + delta
+                     if info['recovery_dtbo_size'] else 0})
+        return bytes(output), info
     if not info['file_size_4k_aligned']:
         raise ValueError('Original boot file length is not 4 KiB aligned; supply the complete original boot image')
     if kernel[56:60] != b'ARMd':
@@ -214,6 +318,36 @@ def verify_packaged(output: Path, stock: Path, image: Path, *, signed: bool) -> 
     data = output.read_bytes()
     stock_data = stock.read_bytes()
     compiled = image.read_bytes()
+    stock_layout = layout(stock_data)
+    if stock_layout['header_version'] == 2:
+        expected, expected_info = replace_kernel(stock_data, compiled)
+        if len(data) != stock_layout['partition_size'] or data[:len(expected)] != expected:
+            raise ValueError('Final v2 boot header, compressed kernel, ramdisk, DTB or preserved tail differs from inputs')
+        if signed:
+            final = layout(data)
+            if not final['has_avb_footer'] or final['original_image_size'] != len(expected):
+                raise ValueError('Signed v2 boot AVB footer does not cover the rebuilt boot payload')
+        elif any(data[len(expected):]):
+            raise ValueError('Unsigned v2 output must contain only zero padding after the rebuilt boot payload')
+        if expected_info['seandroid_marker_new_offset'] >= 0 and expected_info['seandroid_marker_new_offset'] % 4096:
+            raise ValueError('Samsung SEANDROIDENFORCE marker lost its 4 KiB alignment')
+        original_payload = stock_data[stock_layout['kernel_offset']:stock_layout['kernel_end']]
+        final_layout = layout(data)
+        final_payload = data[final_layout['kernel_offset']:final_layout['kernel_end']]
+        original_kernel, _ = decode_kernel_payload(original_payload)
+        final_kernel, _ = decode_kernel_payload(final_payload)
+        certificates = verify_preserved_module_certificates(original_kernel, final_kernel)
+        return {'header_verified': True, 'kernel_payload_verified': True,
+                'samsung_tail_verified': True, 'module_certificates': certificates,
+                'kernel_offset': stock_layout['kernel_offset'],
+                'kernel_compression': expected_info['kernel_compression'],
+                'file_size_4k_aligned': len(data) % 4096 == 0,
+                'same_size_as_original_boot': len(data) == len(stock_data),
+                'payload_end': len(expected),
+                'unsigned_zero_padding_bytes': None if signed else len(data) - len(expected),
+                'avb_footer_present': data[-64:-60] == b'AVBf',
+                'signed': signed, 'sha256': sha256(output), 'bytes': len(data),
+                'layout': final_layout}
     # Parse and compare the actual output slices independently of replace_kernel:
     # a bug that appended a full old boot must not validate itself here.
     info = layout(stock_data)

@@ -1,0 +1,166 @@
+name: Build Galaxy Watch 5 / Watch 5 Pro BakaSU boot
+
+on:
+  workflow_dispatch:
+    inputs:
+      boot_url:
+        description: 'Direct URL to the exact SM-R920 R920XXS2DZG3 boot.img or compressed boot image'
+        required: true
+        type: string
+      source_urls:
+        description: 'Samsung source archives in order: full base; R920 model patch; DZG3 firmware update (semicolon-separated)'
+        required: true
+        default: 'https://archive.org/download/samsung-opensource-13645/SM-R905U_NA_Opensource.zip;https://archive.org/download/samsung-opensource-13646/SM-R920_NA_Opensource_R920XXU1DYL6_diff.zip;https://archive.org/download/samsung-opensource-14114/SM-R905U_Opensource_R900XXS2DZG3_R900ZCS2DZG3_R905NKOS2DZG3_R910XXS2DZG3_R910ZCS2DZG3_R9150ZCS2DZG3_R915NKOS2DZG3_R915USQS2DZG3_R920XXS2DZG3_R920ZCS2DZG3.zip'
+        type: string
+      kernel_release:
+        description: 'Exact kernel release from the target watch (uname -r)'
+        required: true
+        default: '5.15.180-33003255-abR920XXS2DZG3'
+        type: string
+      bakasu_repository:
+        description: 'BakaSU repository (optional, owner/repo or HTTPS URL; leave blank for Baka-SU/BakaSU) / BakaSU 仓库（可选，owner/repo 或 HTTPS 地址；留空为 Baka-SU/BakaSU）'
+        required: false
+        type: string
+      bakasu_ref:
+        description: 'Pinned BakaSU commit/ref; defaults to the audited revision used by the GW6 build'
+        required: false
+        default: '903493e7c81f539edce1afd0e47e30176fa1d257'
+        type: string
+      unsigned:
+        description: 'Unsigned (not recommended; may fail; output may be incomplete): output only boot-unsign.img; AVB_PRIVATE_KEY_B64 is required when unchecked (see README) / 不签名（不推荐且可能失败且不完整）：仅输出 boot-unsign.img，未勾选时必须配置 AVB_PRIVATE_KEY_B64（详见README）'
+        required: true
+        default: false
+        type: boolean
+      toolchain_url:
+        description: 'Clang toolchain direct URL; defaults to AOSP master-kernel-build-2022 (r450784e) for this source version'
+        required: false
+        default: 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/master-kernel-build-2022/clang-r450784e.tar.gz'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build boot image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    env:
+      WORK: /tmp/gw5-build
+      DIST: ${{ github.workspace }}/dist/gw5
+      PYTHONUNBUFFERED: '1'
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Ubuntu build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
+            dwarves cpio lz4 rsync unzip xz-utils zstd file curl git pkg-config \
+            openssl ca-certificates gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+            python3 python3-cryptography python3-lz4 python3-pyelftools util-linux
+
+      - name: Provide swap for kernel BTF on smaller runners
+        run: |
+          memory_kib=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
+          swap_kib=$(awk '/SwapTotal:/ {print $2}' /proc/meminfo)
+          if (( memory_kib < 12 * 1024 * 1024 && swap_kib < 4 * 1024 * 1024 )); then
+            gw_swap_file="$RUNNER_TEMP/gw5-build.swap"
+            sudo fallocate -l 4G "$gw_swap_file"
+            sudo chmod 600 "$gw_swap_file"
+            sudo mkswap "$gw_swap_file"
+            sudo swapon "$gw_swap_file"
+          fi
+          free -h
+
+      - name: Validate inputs and signing setting
+        env:
+          BOOT_URL: ${{ inputs.boot_url }}
+          SOURCE_URLS: ${{ inputs.source_urls }}
+          KERNEL_RELEASE: ${{ inputs.kernel_release }}
+          UNSIGNED: ${{ inputs.unsigned }}
+          AVB_PRIVATE_KEY_B64: ${{ secrets.AVB_PRIVATE_KEY_B64 }}
+        run: |
+          python3 - <<'PY'
+          import os, sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, 'scripts')
+          from boot_image import decode_signing_key
+          if not os.environ['BOOT_URL'].strip() or not os.environ['SOURCE_URLS'].strip() or not os.environ['KERNEL_RELEASE'].strip():
+              raise SystemExit('Provide the exact stock boot URL, source archives and kernel release')
+          if os.environ['UNSIGNED'] != 'true':
+              with tempfile.TemporaryDirectory() as folder:
+                  decode_signing_key(os.environ['AVB_PRIVATE_KEY_B64'], Path(folder) / 'key.pem')
+          PY
+
+      - name: Download stock boot and recover config and public module keys
+        env:
+          BOOT_URL: ${{ inputs.boot_url }}
+          KERNEL_RELEASE: ${{ inputs.kernel_release }}
+        run: python3 scripts/boot_image.py inspect --url "$BOOT_URL" --work "$WORK/stock"
+
+      - name: Download and merge Watch5 source archives in order
+        env:
+          SOURCE_URLS: ${{ inputs.source_urls }}
+        run: python3 scripts/gw5/source_archives.py --output "$WORK/src/kernel" --manifest "$WORK/source-manifest.json" --downloads "$WORK/downloads"
+
+      - name: Resolve pinned BakaSU commit and prepare GW5 kernel and toolchain
+        id: prepare
+        env:
+          BAKASU_REPOSITORY: ${{ inputs.bakasu_repository }}
+          BAKASU_REF: ${{ inputs.bakasu_ref }}
+          TOOLCHAIN_URL: ${{ inputs.toolchain_url }}
+          KERNEL_RELEASE: ${{ inputs.kernel_release }}
+        run: python3 scripts/gw5/prepare_kernel.py --source "$WORK/src/kernel" --work "$WORK" --stock-dir "$WORK/stock" --source-manifest "$WORK/source-manifest.json" --output "$WORK/out"
+
+      - name: Compile full BakaSU Image and modules
+        run: python3 scripts/gw5/compile_kernel.py --work "$WORK" --jobs "$(nproc)"
+
+      - name: Package boot, sign when enabled and independently verify
+        env:
+          UNSIGNED: ${{ inputs.unsigned }}
+          AVB_PRIVATE_KEY_B64: ${{ secrets.AVB_PRIVATE_KEY_B64 }}
+        run: |
+          pack_args=(--stock "$WORK/stock/stock-boot.img" --kernel "$WORK/out/arch/arm64/boot/Image")
+          if [[ "$UNSIGNED" == 'true' ]]; then
+            pack_args+=(--unsigned)
+          else
+            python3 scripts/boot_image.py pack "${pack_args[@]}" --unsigned --output "$WORK/boot-unsign.img" --manifest "$WORK/boot-unsign-manifest.json"
+          fi
+          python3 scripts/boot_image.py pack "${pack_args[@]}" --output "$WORK/boot.img" --manifest "$WORK/boot-manifest.json"
+
+      - name: Set AP tar filename
+        id: ap_name
+        if: ${{ always() && !cancelled() }}
+        run: echo "filename=AP_$(date -u +%Y%m%d_%H%M%S).tar.md5" >> "$GITHUB_OUTPUT"
+
+      - name: Collect GW5 boot, build reports and SHA-256 hashes
+        id: results
+        if: ${{ always() && !cancelled() }}
+        run: python3 scripts/collect_results.py --work "$WORK" --output "$DIST" --ap-tar-md5-output "$WORK/${{ steps.ap_name.outputs.filename }}"
+
+      - name: Upload GW5 boot and public reports
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ format('gw5_{0}', steps.results.outputs.artifact_name || format('build-reports-{0}', github.run_id)) }}
+          path: dist/gw5/
+          if-no-files-found: warn
+          compression-level: 6
+
+      - name: Upload separate timestamped AP.tar.md5 artifact
+        if: ${{ always() && !cancelled() && steps.results.outputs.ap_tar_md5 == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.ap_name.outputs.filename }}
+          path: ${{ format('{0}/{1}', env.WORK, steps.ap_name.outputs.filename) }}
+          if-no-files-found: error
+          compression-level: 0
