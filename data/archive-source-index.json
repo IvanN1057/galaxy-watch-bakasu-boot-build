@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
-  "generated_at": "2026-12-13T16:15:57+00:00",
-  "item_count": 5117,
+  "generated_at": "2026-12-14T17:43:47+00:00",
+  "item_count": 5118,
   "items": [
     {
       "archive_item": "samsung-opensource-14407",
@@ -65878,7 +65878,16 @@
       "archive_item": "samsung-opensource-12762",
       "models": [],
       "firmware_versions": [],
-      "files": []
+      "files": [
+        {
+          "name": "25_DTV_PontusM_AOT.zip",
+          "size": 1068480676,
+          "sha256": null,
+          "sha1": "b094c94d6f6e8a18da7af089515acf9f06b4b510",
+          "md5": "cbdf45847a0b1ec594ea902d429b33b6",
+          "source": "original"
+        }
+      ]
     },
     {
       "archive_item": "samsung-opensource-12761",
@@ -135219,6 +135228,23 @@
           "sha256": null,
           "sha1": "53181d7e86ecaa72929820193e5af769e742493d",
           "md5": "13b4bb3f9dacabe0a876026cef1d9edf",
+          "source": "original"
+        }
+      ]
+    },
+    {
+      "archive_item": "samsung-opensource-8981",
+      "models": [
+        "SM-A9100"
+      ],
+      "firmware_versions": [],
+      "files": [
+        {
+          "name": "SM-A9100_CHN_OO_Opensource.zip",
+          "size": 186498056,
+          "sha256": null,
+          "sha1": "f66da34738f2e3d8dc85bd504e2e4198a8ed0456",
+          "md5": "582890d08e1a7942e5760b22d8f3c593",
           "source": "original"
         }
       ]
